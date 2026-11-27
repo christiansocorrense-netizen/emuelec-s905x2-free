@@ -80,6 +80,20 @@ jobs:
           test -f "$PKG"
           sed -i 's#^PKG_URL=.*#PKG_URL="https://u-boot.osuosl.org/u-boot-2016.03.tar.bz2"#' "$PKG"
           grep -n 'PKG_URL' "$PKG"
+      - name: Corrigir fonte do evtest
+        shell: bash
+        run: |
+          set -euo pipefail
+          PKG=$(find source/packages source/projects -type f -path '*evtest*/package.mk' | head -n1)
+          test -n "$PKG"
+          sed -i 's#^PKG_URL=.*#PKG_URL="https://gitlab.freedesktop.org/libevdev/evtest/-/archive/evtest-1.35/evtest-evtest-1.35.tar.gz"#' "$PKG"
+          sed -i 's#^PKG_SHA256=.*#PKG_SHA256="06dfe6b9760b78f3f73aca2120cbcb79339b33e59d5c79a49b4bd5d34844b054"#' "$PKG"
+          if grep -q '^PKG_SOURCE_DIR=' "$PKG"; then
+            sed -i 's#^PKG_SOURCE_DIR=.*#PKG_SOURCE_DIR="evtest-evtest-1.35"#' "$PKG"
+          else
+            echo 'PKG_SOURCE_DIR="evtest-evtest-1.35"' >> "$PKG"
+          fi
+          grep -nE 'PKG_URL|PKG_SHA256|PKG_SOURCE_DIR' "$PKG"
       - name: Compilar
         shell: bash
         run: |
