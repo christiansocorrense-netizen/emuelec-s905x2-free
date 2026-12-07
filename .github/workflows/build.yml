@@ -28,8 +28,9 @@
 # O ccache NAO deixa a primeira execucao mais rapida — ele faz a
 # SEGUNDA execucao reaproveitar os objetos ja compilados, entao o
 # build termina dentro do limite. O cache e salvo ao fim de cada run
-# (mesmo em falha/timeout) e restaurado no inicio da proxima. Limite
-# do cache do GitHub: 10 GB por repositorio; por isso CCACHE_MAXSIZE=5G.
+# por um passo explicito com if: always() (mesmo em falha/timeout) e
+# restaurado no inicio da proxima. Limite do cache do GitHub: 10 GB
+# por repositorio; por isso CCACHE_MAXSIZE=5G.
 # O sistema de build do EmuELEC ja usa ccache quando ele esta instalado
 # (o pacote do kernel declara ccache:host como dependencia); o que
 # faltava era instalar o ccache no runner e persistir o ~/.ccache
@@ -57,6 +58,20 @@
 #   package.mk (o GitHub regenerou o arquivo da tag). Hash verificado por
 #   fora em 07/12/2026: 84c86aef... (o arquivo e o fonte oficial 4.5.1).
 #   O passo "Corrigir hash do squashfs-tools" atualiza o PKG_SHA256.
+# - Run #30: o build chegou a 208/620, mas parou no rtmpdump:target
+#   [208/620] — o snapshot do repo.or.cz responde 200 com uma pagina
+#   HTML de 3787 bytes (checksum errado: got 7930c932..., wanted
+#   fd8c2126...) e os dois espelhos (sources.coreelec.org e
+#   sources.libreelec.tv) dao 404. O passo "Pre-baixar rtmpdump" baixa
+#   o fonte do mesmo commit do espelho do GitHub (mirror/rtmpdump) e
+#   o hash do package.mk foi corrigido para o tarball dele
+#   (e6f1b4f0..., verificado por fora em 07/12/2026), mesmo padrao
+#   do squashfs-tools.
+# - Ccache: na run #30 o passo de restaurar durou 0s e o ccache comecou
+#   vazio (o save implicito do actions/cache nao persistiu o cache nas
+#   runs com falha) e terminou com 1,16 GB. Por isso a restauracao agora
+#   usa actions/cache/restore e o save e explicito (actions/cache/save,
+#   if: always()), para o cache ser salvo mesmo quando o build falha.
 
 name: EmuELEC gratuito experimental
 
@@ -97,7 +112,7 @@ jobs:
           test -d source/projects/Amlogic-ce/devices/Amlogic-ng
 
       - name: Restaurar cache do ccache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ~/.ccache
           key: "ccache-${{ runner.os }}-${{ hashFiles('source-commit.txt') }}-${{ github.run_id }}"
@@ -215,6 +230,48 @@ jobs:
           sed -i 's#^PKG_SHA256=.*#PKG_SHA256="84c86aefb7530724b1979bf5a10a2277da14618769831e7e93c80a3332cc37d2"#' "$PKG"
           grep -nE 'PKG_VERSION|PKG_SHA256' "$PKG"
 
+      - name: Pre-baixar rtmpdump
+        shell: bash
+        run: |
+          set -euo pipefail
+          PKG=$(find source/packages source/projects -type f -path '*rtmpdump*/package.mk' | head -n1)
+          test -n "$PKG" || { echo "ERRO: package.mk do rtmpdump nao encontrado"; exit 1; }
+          grep -q 'PKG_VERSION="c5f04a58fc2aeea6296ca7c44ee4734c18401aa3"' "$PKG" || { echo "ERRO: rtmpdump nao esta mais na versao c5f04a58 — revise este passo antes de rodar"; exit 1; }
+          ROOT="$PWD"
+          CACHE="$ROOT/source/sources/rtmpdump"
+          FILE="$CACHE/rtmpdump-c5f04a58fc2aeea6296ca7c44ee4734c18401aa3.tar.gz"
+          mkdir -p "$CACHE"
+          # O snapshot do repo.or.cz (PKG_URL original) responde 200 mas
+          # entrega uma pagina HTML de 3787 bytes, e os dois espelhos
+          # (sources.coreelec.org e sources.libreelec.tv) dao 404 — foi
+          # o que derrubou a run #30 em [208/620]. O espelho do GitHub
+          # (mirror/rtmpdump) tem o fonte do mesmo commit; o tarball dele
+          # e genuino, mas o sha256 difere do PKG_SHA256 original (o GitHub
+          # gera o tarball de outro jeito — mesmo caso do squashfs-tools).
+          # Hash verificado por fora em 07/12/2026: e6f1b4f0...
+          NEW_SHA="e6f1b4f024a7711801b7f2d57728158f5acfc97f3281219cf957ad6c51c1e93a"
+          if [ ! -s "$FILE" ]; then
+            curl -fL --connect-timeout 30 --retry 3 -o "$FILE" "https://github.com/mirror/rtmpdump/archive/c5f04a58fc2aeea6296ca7c44ee4734c18401aa3.tar.gz" || { echo "ERRO: rtmpdump nao foi baixado do espelho do GitHub"; exit 1; }
+          fi
+          echo "$NEW_SHA  $FILE" | sha256sum -c -
+          # Carimbos .url e .sha256 com o NOVO hash: o build so aceita o
+          # arquivo local se o carimbo conferir com o PKG_SHA256 final
+          # (reescrito no passo seguinte para o mesmo NEW_SHA).
+          echo "https://github.com/mirror/rtmpdump/archive/c5f04a58fc2aeea6296ca7c44ee4734c18401aa3.tar.gz" > "$CACHE/rtmpdump-c5f04a58fc2aeea6296ca7c44ee4734c18401aa3.tar.gz.url"
+          echo "$NEW_SHA" > "$CACHE/rtmpdump-c5f04a58fc2aeea6296ca7c44ee4734c18401aa3.tar.gz.sha256"
+          ls -la "$CACHE"
+
+      - name: Corrigir URL e hash do rtmpdump
+        shell: bash
+        run: |
+          set -euo pipefail
+          PKG=$(find source/packages source/projects -type f -path '*rtmpdump*/package.mk' | head -n1)
+          test -n "$PKG" || { echo "ERRO: package.mk do rtmpdump nao encontrado"; exit 1; }
+          grep -q 'PKG_SHA256="fd8c21263d93fbde8bee8aa6c5f6a657789674bb0f9e74f050651504d5f43b46"' "$PKG" || { echo "ERRO: PKG_SHA256 do rtmpdump mudou — revise este passo antes de rodar"; exit 1; }
+          sed -i 's#^PKG_URL=.*#PKG_URL="https://github.com/mirror/rtmpdump/archive/c5f04a58fc2aeea6296ca7c44ee4734c18401aa3.tar.gz"#' "$PKG"
+          sed -i 's#^PKG_SHA256=.*#PKG_SHA256="e6f1b4f024a7711801b7f2d57728158f5acfc97f3281219cf957ad6c51c1e93a"#' "$PKG"
+          grep -nE 'PKG_URL|PKG_SHA256' "$PKG"
+
       - name: Corrigir fonte do evtest
         shell: bash
         run: |
@@ -252,6 +309,13 @@ jobs:
         run: |
           export CCACHE_DIR="$HOME/.ccache"
           ccache -s || true
+
+      - name: Salvar cache do ccache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.ccache
+          key: "ccache-${{ runner.os }}-${{ hashFiles('source-commit.txt') }}-${{ github.run_id }}"
 
       - name: Preparar imagem e checksums
         shell: bash
