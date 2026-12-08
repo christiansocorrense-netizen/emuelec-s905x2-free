@@ -74,6 +74,19 @@
 #   tarball e o fonte oficial 1.10.3 e tem exatamente o PKG_SHA256 do
 #   package.mk (8dc1ca34..., verificado por fora em 07/12/2026), e a
 #   PKG_URL foi reescrita para ele, mesmo padrao do rtmpdump.
+# - Run #33: o build chegou a 484/620, mas parou no portaudio:target
+#   [484/620] — o tarball portaudio-64d1bf9....tar.gz da 404 em todos
+#   os espelhos (github.com/zhang-ray/portaudio, sources.coreelec.org
+#   e sources.libreelec.tv): o fork zhang-ray foi apagado do GitHub e
+#   o commit nao existe no PortAudio oficial nem no Wayback, entao o
+#   tarball exato (PKG_SHA256 c33e4821...) nao pode ser recuperado.
+#   O passo "Pre-baixar portaudio" baixa o release oficial v19.7.0 do
+#   GitHub (PortAudio/portaudio, arquivo v19.7.0.tar.gz, SHA256
+#   5af29ba5..., verificado por fora em 08/12/2026) e o passo
+#   "Corrigir URL do portaudio" reescreve PKG_VERSION, PKG_URL,
+#   PKG_SHA256 e PKG_SOURCE_DIR (o arquivo descompacta como
+#   portaudio-19.7.0, mesmo padrao do evtest). O portaudio e
+#   dependencia do hatarisa (emulador Hatari, Atari ST).
 # - Ccache: na run #30 o passo de restaurar durou 0s e o ccache comecou
 #   vazio (o save implicito do actions/cache nao persistiu o cache nas
 #   runs com falha) e terminou com 1,16 GB. Por isso a restauracao agora
@@ -339,6 +352,51 @@ jobs:
             echo "AVISO: evtest nao esta na versao 1.35, pulando correcao. Versao atual do upstream:"
             grep -nE 'PKG_VERSION|PKG_URL' "$PKG" || true
           fi
+
+      - name: Pre-baixar portaudio
+        shell: bash
+        run: |
+          set -euo pipefail
+          PKG=$(find source/packages source/projects -type f -path '*portaudio*/package.mk' | head -n1)
+          test -n "$PKG" || { echo "ERRO: package.mk do portaudio nao encontrado"; exit 1; }
+          grep -q 'PKG_VERSION="64d1bf913433d7a2835526b80a93487d5038cb8e"' "$PKG" || { echo "ERRO: portaudio nao esta mais no commit 64d1bf9 — revise este passo antes de rodar"; exit 1; }
+          ROOT="$PWD"
+          CACHE="$ROOT/source/sources/portaudio"
+          FILE="$CACHE/portaudio-v19.7.0.tar.gz"
+          mkdir -p "$CACHE"
+          # O fork zhang-ray/portaudio foi apagado do GitHub (404) e os
+          # espelhos CoreELEC/LibreELEC dao 404 — foi o que derrubou a
+          # run #33 em [484/620]. O tarball exato nao pode ser
+          # recuperado (o commit nao existe no PortAudio oficial nem
+          # no Wayback), entao usa-se o release oficial v19.7.0 do
+          # GitHub (PortAudio/portaudio), com hash conferido abaixo.
+          # O carimbo .url usa a mesma URL da PKG_URL reescrita
+          # (padrao do u-boot-tools/megatools).
+          GH_URL="https://github.com/PortAudio/portaudio/archive/v19.7.0.tar.gz"
+          if [ ! -s "$FILE" ]; then
+            curl -fL --connect-timeout 30 --retry 3 -o "$FILE" "$GH_URL" || { echo "ERRO: portaudio v19.7.0 nao foi baixado do GitHub"; exit 1; }
+          fi
+          echo "5af29ba58bbdbb7bbcefaaecc77ec8fc413f0db6f4c4e286c40c3e1b83174fa0  $FILE" | sha256sum -c -
+          echo "$GH_URL" > "$CACHE/portaudio-v19.7.0.tar.gz.url"
+          echo "5af29ba58bbdbb7bbcefaaecc77ec8fc413f0db6f4c4e286c40c3e1b83174fa0" > "$CACHE/portaudio-v19.7.0.tar.gz.sha256"
+          ls -la "$CACHE"
+
+      - name: Corrigir URL do portaudio
+        shell: bash
+        run: |
+          set -euo pipefail
+          PKG=$(find source/packages source/projects -type f -path '*portaudio*/package.mk' | head -n1)
+          test -n "$PKG" || { echo "ERRO: package.mk do portaudio nao encontrado"; exit 1; }
+          grep -q 'PKG_SHA256="c33e48217a844cca3b66ab88571b90beefb8fcb6967177951d4dc283587bf834"' "$PKG" || { echo "ERRO: PKG_SHA256 do portaudio mudou — revise este passo antes de rodar"; exit 1; }
+          sed -i 's#^PKG_VERSION=.*#PKG_VERSION="v19.7.0"#' "$PKG"
+          sed -i 's#^PKG_URL=.*#PKG_URL="https://github.com/PortAudio/portaudio/archive/v19.7.0.tar.gz"#' "$PKG"
+          sed -i 's#^PKG_SHA256=.*#PKG_SHA256="5af29ba58bbdbb7bbcefaaecc77ec8fc413f0db6f4c4e286c40c3e1b83174fa0"#' "$PKG"
+          if grep -q '^PKG_SOURCE_DIR=' "$PKG"; then
+            sed -i 's#^PKG_SOURCE_DIR=.*#PKG_SOURCE_DIR="portaudio-19.7.0"#' "$PKG"
+          else
+            echo 'PKG_SOURCE_DIR="portaudio-19.7.0"' >> "$PKG"
+          fi
+          grep -nE 'PKG_VERSION|PKG_URL|PKG_SHA256|PKG_SOURCE_DIR' "$PKG"
 
       - name: Compilar
         shell: bash
