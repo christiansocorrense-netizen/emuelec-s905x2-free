@@ -67,11 +67,20 @@
 #   o hash do package.mk foi corrigido para o tarball dele
 #   (e6f1b4f0..., verificado por fora em 07/12/2026), mesmo padrao
 #   do squashfs-tools.
+# - Run #31: o build chegou a 243/620, mas parou no megatools:target
+#   [243/620] — o site oficial megatools.megous.com responde 301 e o
+#   megous.com da 503, e os espelhos CoreELEC/LibreELEC dao 404. O
+#   passo "Pre-baixar megatools" baixa o fonte do Debian (pool), cujo
+#   tarball e o fonte oficial 1.10.3 e tem exatamente o PKG_SHA256 do
+#   package.mk (8dc1ca34..., verificado por fora em 07/12/2026), e a
+#   PKG_URL foi reescrita para ele, mesmo padrao do rtmpdump.
 # - Ccache: na run #30 o passo de restaurar durou 0s e o ccache comecou
 #   vazio (o save implicito do actions/cache nao persistiu o cache nas
 #   runs com falha) e terminou com 1,16 GB. Por isso a restauracao agora
 #   usa actions/cache/restore e o save e explicito (actions/cache/save,
 #   if: always()), para o cache ser salvo mesmo quando o build falha.
+#   Na run #31 o save explicito funcionou pela primeira vez (1,06 GiB
+#   salvo), entao a run #32 comeca com o cache quente.
 
 name: EmuELEC gratuito experimental
 
@@ -270,6 +279,45 @@ jobs:
           grep -q 'PKG_SHA256="fd8c21263d93fbde8bee8aa6c5f6a657789674bb0f9e74f050651504d5f43b46"' "$PKG" || { echo "ERRO: PKG_SHA256 do rtmpdump mudou — revise este passo antes de rodar"; exit 1; }
           sed -i 's#^PKG_URL=.*#PKG_URL="https://github.com/mirror/rtmpdump/archive/c5f04a58fc2aeea6296ca7c44ee4734c18401aa3.tar.gz"#' "$PKG"
           sed -i 's#^PKG_SHA256=.*#PKG_SHA256="e6f1b4f024a7711801b7f2d57728158f5acfc97f3281219cf957ad6c51c1e93a"#' "$PKG"
+          grep -nE 'PKG_URL|PKG_SHA256' "$PKG"
+
+      - name: Pre-baixar megatools
+        shell: bash
+        run: |
+          set -euo pipefail
+          PKG=$(find source/packages source/projects -type f -path '*megatools*/package.mk' | head -n1)
+          test -n "$PKG" || { echo "ERRO: package.mk do megatools nao encontrado"; exit 1; }
+          grep -q 'PKG_VERSION="1.10.3"' "$PKG" || { echo "ERRO: megatools nao esta mais na versao 1.10.3 — revise este passo antes de rodar"; exit 1; }
+          ROOT="$PWD"
+          CACHE="$ROOT/source/sources/megatools"
+          FILE="$CACHE/megatools-1.10.3.tar.gz"
+          mkdir -p "$CACHE"
+          # O site oficial (megatools.megous.com -> megous.com) esta fora
+          # do ar (503) e os espelhos CoreELEC/LibreELEC dao 404 — foi o
+          # que derrubou a run #31 em [243/620]. O tarball do Debian
+          # (pool) e o fonte oficial 1.10.3 e tem exatamente o
+          # PKG_SHA256 do package.mk (8dc1ca34..., verificado por fora
+          # em 07/12/2026), entao nao precisa corrigir o hash. O carimbo
+          # .url usa a mesma URL da PKG_URL reescrita (padrao do
+          # u-boot-tools).
+          DEB_URL="https://deb.debian.org/debian/pool/main/m/megatools/megatools_1.10.3.orig.tar.gz"
+          if [ ! -s "$FILE" ]; then
+            curl -fL --connect-timeout 30 --retry 3 -o "$FILE" "$DEB_URL" || curl -fL --connect-timeout 30 --retry 3 -o "$FILE" "https://ftp.debian.org/debian/pool/main/m/megatools/megatools_1.10.3.orig.tar.gz" || { echo "ERRO: megatools nao foi baixado do Debian"; exit 1; }
+          fi
+          expected=$(grep -oP '(?<=PKG_SHA256=")[^"]+' "$PKG")
+          echo "$expected  $FILE" | sha256sum -c -
+          echo "$DEB_URL" > "$CACHE/megatools-1.10.3.tar.gz.url"
+          echo "$expected" > "$CACHE/megatools-1.10.3.tar.gz.sha256"
+          ls -la "$CACHE"
+
+      - name: Corrigir URL do megatools
+        shell: bash
+        run: |
+          set -euo pipefail
+          PKG=$(find source/packages source/projects -type f -path '*megatools*/package.mk' | head -n1)
+          test -n "$PKG" || { echo "ERRO: package.mk do megatools nao encontrado"; exit 1; }
+          grep -q 'PKG_SHA256="8dc1ca348633fd49de7eb832b323e8dc295f1c55aefb484d30e6475218558bdb"' "$PKG" || { echo "ERRO: PKG_SHA256 do megatools mudou — revise este passo antes de rodar"; exit 1; }
+          sed -i 's#^PKG_URL=.*#PKG_URL="https://deb.debian.org/debian/pool/main/m/megatools/megatools_1.10.3.orig.tar.gz"#' "$PKG"
           grep -nE 'PKG_URL|PKG_SHA256' "$PKG"
 
       - name: Corrigir fonte do evtest
